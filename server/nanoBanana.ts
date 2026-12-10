@@ -8,7 +8,53 @@ export const DEFAULT_RELAY_IMAGE_MODEL = 'google/gemini-nano-banana-3';
 export const DEFAULT_RELAY_LAYER_MODEL = 'google/nano-banana-3-layer-decomposition';
 export const DEFAULT_RELAY_VISION_MODEL = 'google/gemini-4-argon';
 
-export type ApiProviderMode = 'relay' | 'google';
+export const DEFAULT_AGY_IMAGE_MODEL = 'nano-banana-3 (via agy)';
+export const DEFAULT_AGY_VISION_MODEL = 'gemini-4-carbon-low';
+
+export type ApiProviderMode = 'relay' | 'google' | 'agy';
+
+export interface AgyChannelAdapter {
+  invokeImageModel: (
+    cfg: ProviderConfig,
+    args: {
+      prompt: string;
+      inputImage?: string;
+      aspectRatio?: string;
+      imageSize?: '1K' | '2K';
+      background?: 'transparent' | 'auto';
+    }
+  ) => Promise<{ images: Array<{ data: string; mimeType: string }>; text: string; model: string }>;
+  invokeVisionJson: (
+    cfg: ProviderConfig,
+    prompt: string,
+    inputImage?: string | string[],
+    systemPrompt?: string
+  ) => Promise<string>;
+  testConnection: (cfg: ProviderConfig) => Promise<{
+    ok: boolean;
+    provider: 'agy';
+    imageModel: string;
+    layerModel: string | null;
+    visionModel: string;
+    latencyMs: number;
+    message: string;
+  }>;
+}
+
+let agyAdapter: AgyChannelAdapter | null = null;
+
+export function registerAgyChannelAdapter(adapter: AgyChannelAdapter): void {
+  agyAdapter = adapter;
+}
+
+function requireAgyAdapter(): AgyChannelAdapter {
+  if (!agyAdapter) {
+    throw new Error(
+      'Kênh agy chỉ hoạt động trên máy chủ Node.js cục bộ (không hỗ trợ môi trường Cloudflare Workers).'
+    );
+  }
+  return agyAdapter;
+}
 
 export interface ProviderConfig {
   provider: ApiProviderMode;
@@ -63,8 +109,17 @@ export function resolveEffectiveModels(cfg: ProviderConfig): {
   layerModel: string | null;
   visionModel: string;
   baseUrl: string;
-  protocol: 'gemini' | 'relay';
+  protocol: 'gemini' | 'relay' | 'agy';
 } {
+  if (cfg.provider === 'agy') {
+    return {
+      protocol: 'agy',
+      baseUrl: 'local://agy-cli',
+      imageModel: cfg.imageModel?.trim() || DEFAULT_AGY_IMAGE_MODEL,
+      layerModel: null,
+      visionModel: cfg.visionModel?.trim() || DEFAULT_AGY_VISION_MODEL,
+    };
+  }
   if (cfg.provider === 'google') {
     return {
       protocol: 'gemini',
@@ -675,6 +730,16 @@ async function invokeImageModel(
 ): Promise<{ images: ExtractedImage[]; text: string; model: string }> {
   const resolved = resolveEffectiveModels(cfg);
 
+  if (resolved.protocol === 'agy') {
+    return requireAgyAdapter().invokeImageModel(cfg, {
+      prompt: args.prompt,
+      inputImage: args.inputImage,
+      aspectRatio: args.aspectRatio,
+      imageSize: args.imageSize,
+      background: args.background,
+    });
+  }
+
   if (resolved.protocol === 'gemini') {
     const ai = createGeminiClient(cfg);
 
@@ -828,6 +893,10 @@ async function invokeVisionJson(
     ? [inputImage]
     : [];
 
+  if (resolved.protocol === 'agy') {
+    return requireAgyAdapter().invokeVisionJson(cfg, prompt, images, systemPrompt);
+  }
+
   if (resolved.protocol === 'gemini') {
     const ai = createGeminiClient(cfg);
     const parts: any[] = [];
@@ -916,6 +985,10 @@ export async function testProviderConnection(cfg: ProviderConfig): Promise<{
 }> {
   const start = Date.now();
   const resolved = resolveEffectiveModels(cfg);
+
+  if (resolved.protocol === 'agy') {
+    return requireAgyAdapter().testConnection(cfg);
+  }
 
   try {
     await invokeVisionJson(cfg, 'Return ONLY valid JSON: {"status":"ok"}');
@@ -1433,7 +1506,7 @@ export async function extractSinglePartWithNanoBanana3(
   const keepOpenFace =
     spec.prompt.includes('KEEPING the character') ||
     Boolean(customInstruction && /KEEP_OPEN_FACE/i.test(customInstruction));
-  if (spec.role === 'head_base' && !keepOpenFace) {
+  if (spec.role === 'head_base' && !keepOpenFace && cfg.provider !== 'agy') {
     const multiLayerHead = await extractHeadBaseViaNativeMultiLayer(
       cfg,
       sourceImage,
@@ -1642,7 +1715,7 @@ export async function decomposeCharacterPipeline(
     }
 
     // Secondary multi-layer fallback: `/chat/completions` on `gemini-nano-banana-3`
-    if (parts.length < 4) {
+    if (parts.length < 4 && cfg.provider !== 'agy') {
       try {
         const multiLayerResp = await invokeImageModel(cfg, {
           inputImage: sourceImage,
@@ -1700,7 +1773,7 @@ export async function decomposeCharacterPipeline(
         stage: 'core_extract',
         message: `正在逐层精准提取 ${nativeCoreSpecs.map((s) => s.name).join('、')} 图层...`,
       });
-      const extracted = await runInBatches(nativeCoreSpecs, 2, async (spec) => {
+      const extracted = await runInBatches(nativeCoreSpecs, cfg.provider === 'agy' ? 1 : 2, async (spec) => {
         const { part, roiBox } = await extractSpec(spec);
         onProgress({
           step: 4,
@@ -1722,7 +1795,7 @@ export async function decomposeCharacterPipeline(
       stage: 'face_expr',
       message: '正在生成像素对齐的闭眼与张嘴差分图层...',
     });
-    const exprParts = await runInBatches(exprSpecs, 2, async (spec) => {
+    const exprParts = await runInBatches(exprSpecs, cfg.provider === 'agy' ? 1 : 2, async (spec) => {
       try {
         const { part, roiBox } = await extractSpec(spec);
         onProgress({
@@ -1886,7 +1959,7 @@ export async function decomposeCharacterPipeline(
     // Fill any remaining parts (either non-layer-model providers or fallback for any track that failed)
     const missingSpecs = allSpecs.filter((spec) => !parts.some((p) => p.role === spec.role));
     if (missingSpecs.length > 0) {
-      const extracted = await runInBatches(missingSpecs, 3, async (spec) => {
+      const extracted = await runInBatches(missingSpecs, cfg.provider === 'agy' ? 1 : 3, async (spec) => {
         onProgress({
           step: completed,
           totalSteps: total,

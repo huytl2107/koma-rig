@@ -1,6 +1,6 @@
 import type { AvatarLandmarks, DecomposeProgressEvent, PartRole, RectNorm, RigPart } from '../types/rig';
 
-export type ApiProviderMode = 'relay' | 'google';
+export type ApiProviderMode = 'relay' | 'google' | 'agy';
 
 export interface ApiConnectionConfig {
   provider: ApiProviderMode;
@@ -25,10 +25,16 @@ export interface GoogleProfile {
   visionModel: string;
 }
 
+export interface AgyProfile {
+  imageModel: string;
+  visionModel: string;
+}
+
 export interface StoredApiProfiles {
   activeProvider: ApiProviderMode;
   relay: RelayProfile;
   google: GoogleProfile;
+  agy: AgyProfile;
 }
 
 const LEGACY_KEY_STORAGE = 'nano_live2d_gemini_api_key';
@@ -94,6 +100,19 @@ export const PROVIDER_DEFAULTS: Record<
     baseUrlPlaceholder: 'https://generativelanguage.googleapis.com',
     desc: '直连 Google Gemini 官方接口，通过 Interactions API 原生支持 Nano Banana 3 透明 PNG 与图层拆解。',
   },
+  agy: {
+    label: 'Antigravity CLI (agy · Pro 免 Key)',
+    shortLabel: 'AGY Pro',
+    baseUrl: 'local://agy-cli',
+    layerModel: '',
+    imageModel: 'auto',
+    visionModel: 'gemini-4-carbon-low',
+    keyUrl: '',
+    keyUrlLabel: '',
+    keyPlaceholder: '',
+    baseUrlPlaceholder: 'local://agy-cli',
+    desc: '通过本机已登录的 Antigravity CLI (agy) 使用 Google AI Pro 订阅额度调用 Nano Banana 3 与 Gemini 视觉模型，无需 AI Studio API Key；服务端串行排队执行（每次 1 任务），若出图无原生透明通道则自动以绿幕/品红底 + 泛洪抠图提取 Alpha。',
+  },
 };
 
 export function getDefaultProfiles(): StoredApiProfiles {
@@ -110,6 +129,10 @@ export function getDefaultProfiles(): StoredApiProfiles {
       apiKey: '',
       imageModel: PROVIDER_DEFAULTS.google.imageModel,
       visionModel: PROVIDER_DEFAULTS.google.visionModel,
+    },
+    agy: {
+      imageModel: PROVIDER_DEFAULTS.agy.imageModel,
+      visionModel: PROVIDER_DEFAULTS.agy.visionModel,
     },
   };
 }
@@ -130,8 +153,14 @@ export function getStoredApiProfiles(): StoredApiProfiles {
           : relayBaseUrl.includes('vibeshell.ai')
           ? defaults.relay.layerModel
           : '';
+      const activeProvider: ApiProviderMode =
+        parsed?.activeProvider === 'google'
+          ? 'google'
+          : parsed?.activeProvider === 'agy'
+          ? 'agy'
+          : 'relay';
       return {
-        activeProvider: parsed?.activeProvider === 'google' ? 'google' : 'relay',
+        activeProvider,
         relay: {
           apiKey: typeof parsed?.relay?.apiKey === 'string' ? parsed.relay.apiKey : '',
           baseUrl: relayBaseUrl,
@@ -155,6 +184,16 @@ export function getStoredApiProfiles(): StoredApiProfiles {
             typeof parsed?.google?.visionModel === 'string' && parsed.google.visionModel.trim()
               ? parsed.google.visionModel
               : defaults.google.visionModel,
+        },
+        agy: {
+          imageModel:
+            typeof parsed?.agy?.imageModel === 'string' && parsed.agy.imageModel.trim()
+              ? parsed.agy.imageModel
+              : defaults.agy.imageModel,
+          visionModel:
+            typeof parsed?.agy?.visionModel === 'string' && parsed.agy.visionModel.trim()
+              ? parsed.agy.visionModel
+              : defaults.agy.visionModel,
         },
       };
     }
@@ -180,6 +219,7 @@ export function getStoredApiProfiles(): StoredApiProfiles {
           imageModel: isGoogle && p?.imageModel ? p.imageModel : defaults.google.imageModel,
           visionModel: isGoogle && p?.visionModel ? p.visionModel : defaults.google.visionModel,
         },
+        agy: defaults.agy,
       };
     }
 
@@ -199,8 +239,14 @@ export function getStoredApiProfiles(): StoredApiProfiles {
 export function setStoredApiProfiles(profiles: StoredApiProfiles): void {
   try {
     const defaults = getDefaultProfiles();
+    const activeProvider: ApiProviderMode =
+      profiles.activeProvider === 'google'
+        ? 'google'
+        : profiles.activeProvider === 'agy'
+        ? 'agy'
+        : 'relay';
     const cleaned: StoredApiProfiles = {
-      activeProvider: profiles.activeProvider === 'google' ? 'google' : 'relay',
+      activeProvider,
       relay: {
         apiKey: profiles.relay.apiKey.trim(),
         baseUrl: profiles.relay.baseUrl.trim() || defaults.relay.baseUrl,
@@ -213,6 +259,10 @@ export function setStoredApiProfiles(profiles: StoredApiProfiles): void {
         imageModel: profiles.google.imageModel.trim() || defaults.google.imageModel,
         visionModel: profiles.google.visionModel.trim() || defaults.google.visionModel,
       },
+      agy: {
+        imageModel: (profiles.agy?.imageModel ?? '').trim() || defaults.agy.imageModel,
+        visionModel: (profiles.agy?.visionModel ?? '').trim() || defaults.agy.visionModel,
+      },
     };
     localStorage.setItem(PROFILES_STORAGE, JSON.stringify(cleaned));
   } catch {
@@ -222,6 +272,16 @@ export function setStoredApiProfiles(profiles: StoredApiProfiles): void {
 
 export function getActiveApiConfig(profiles?: StoredApiProfiles): ApiConnectionConfig {
   const p = profiles || getStoredApiProfiles();
+  if (p.activeProvider === 'agy') {
+    return {
+      provider: 'agy',
+      apiKey: '',
+      baseUrl: PROVIDER_DEFAULTS.agy.baseUrl,
+      layerModel: '',
+      imageModel: p.agy?.imageModel || PROVIDER_DEFAULTS.agy.imageModel,
+      visionModel: p.agy?.visionModel || PROVIDER_DEFAULTS.agy.visionModel,
+    };
+  }
   if (p.activeProvider === 'google') {
     return {
       provider: 'google',
@@ -268,6 +328,8 @@ export interface HealthResponse {
   visionModel: string;
   hasServerKey: boolean;
   hasKey: boolean;
+  hasAgy?: boolean;
+  agyVersion?: string | null;
 }
 
 export async function checkApiHealth(): Promise<HealthResponse> {

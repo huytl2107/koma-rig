@@ -57,6 +57,7 @@ import {
   checkApiHealth,
   regeneratePartApi,
 } from './services/api';
+import { ensureTransparentDataUrl } from './engine/localDecomposer';
 import { useI18n } from './i18n/I18nContext';
 import { LOCALE_OPTIONS } from './i18n/translations';
 import {
@@ -175,6 +176,8 @@ export default function App() {
   const [exportingRecordId, setExportingRecordId] = useState<string | null>(null);
   const [hasServerKey, setHasServerKey] = useState(false);
   const [hasApiKey, setHasApiKey] = useState(false);
+  const [hasAgy, setHasAgy] = useState(false);
+  const [agyVersion, setAgyVersion] = useState<string | null>(null);
   const [activeProvider, setActiveProvider] = useState<ApiProviderMode>('relay');
   const [isExporting, setIsExporting] = useState(false);
   const [isExportingAll, setIsExportingAll] = useState(false);
@@ -263,6 +266,8 @@ export default function App() {
       const h = await checkApiHealth();
       setHasServerKey(h.hasServerKey);
       setHasApiKey(h.hasKey);
+      setHasAgy(Boolean(h.hasAgy));
+      setAgyVersion(h.agyVersion || null);
       if (h.provider) setActiveProvider(h.provider);
     } catch {
       // ignore offline health check
@@ -618,15 +623,19 @@ export default function App() {
             customInstruction,
             aspectRatio: roiCrop ? '1:1' : fullAspectRatio,
           });
+          const rawPartUrl =
+            activeProvider === 'agy'
+              ? await ensureTransparentDataUrl(res.part.imageUrl)
+              : res.part.imageUrl;
           if (roiCrop) {
             return compositeRoiPartToFullCanvas(
-              res.part.imageUrl,
+              rawPartUrl,
               roiCrop.roiBox,
               roiCrop.fullWidth,
               roiCrop.fullHeight
             );
           }
-          return res.part.imageUrl;
+          return rawPartUrl;
         };
 
         let chosenUrl = await runAttempt();
@@ -671,6 +680,7 @@ export default function App() {
       }
     },
     [
+      activeProvider,
       getPartDisplayName,
       model.sourceImageUrl,
       model.landmarks,
@@ -1085,7 +1095,12 @@ export default function App() {
   ];
 
   const currentLocaleOption = LOCALE_OPTIONS.find((o) => o.id === locale) || LOCALE_OPTIONS[0];
-  const providerShortLabel = activeProvider === 'google' ? t('api.googleShort') : t('api.relayShort');
+  const providerShortLabel =
+    activeProvider === 'agy'
+      ? t('api.agyShort')
+      : activeProvider === 'google'
+      ? t('api.googleShort')
+      : t('api.relayShort');
 
   return (
     <div
@@ -2032,6 +2047,8 @@ export default function App() {
       <ApiSettingsModal
         open={settingsOpen}
         hasServerKey={hasServerKey}
+        hasAgy={hasAgy}
+        agyVersion={agyVersion}
         onClose={() => setSettingsOpen(false)}
         onKeySaved={refreshHealth}
       />

@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   type ApiProviderMode,
   type ProviderConfig,
+  registerAgyChannelAdapter,
   formatUpstreamError,
   resolveEffectiveModels,
   testProviderConnection,
@@ -19,6 +20,19 @@ import {
   recursiveDecomposeLayer,
   recursiveEditLayer,
 } from './nanoBanana.js';
+import {
+  getAgyBinaryStatus,
+  getAgyStats,
+  invokeAgyImageModel,
+  invokeAgyVisionJson,
+  testAgyConnection,
+} from './agyClient.js';
+
+registerAgyChannelAdapter({
+  invokeImageModel: invokeAgyImageModel,
+  invokeVisionJson: invokeAgyVisionJson,
+  testConnection: testAgyConnection,
+});
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -33,7 +47,7 @@ function parsePortArg(): number {
   return Number(process.env.PORT || 3001);
 }
 
-const VALID_PROVIDERS: ApiProviderMode[] = ['relay', 'google'];
+const VALID_PROVIDERS: ApiProviderMode[] = ['relay', 'google', 'agy'];
 
 function resolveProviderConfig(req: express.Request): ProviderConfig {
   const bodyOverride = (req.body && typeof req.body === 'object' && req.body._overrideConfig) || null;
@@ -55,7 +69,9 @@ function resolveProviderConfig(req: express.Request): ProviderConfig {
     '';
 
   const envKey =
-    provider === 'google'
+    provider === 'agy'
+      ? ''
+      : provider === 'google'
       ? (process.env.GEMINI_API_KEY || '').trim()
       : (process.env.RELAY_API_KEY || process.env.OPENROUTER_API_KEY || '').trim();
 
@@ -94,6 +110,16 @@ function resolveProviderConfig(req: express.Request): ProviderConfig {
 }
 
 function validateConfig(cfg: ProviderConfig): string | null {
+  if (cfg.provider === 'agy') {
+    const agyStatus = getAgyBinaryStatus();
+    if (!agyStatus.available) {
+      return (
+        agyStatus.error ||
+        '未检测到本地 agy CLI。请先安装 Antigravity CLI (agy) 并登录 Google AI Pro 账号。'
+      );
+    }
+    return null;
+  }
   if (!cfg.apiKey) {
     return '未配置 API Key。请点击右上角「API 设置」填写第三方中转 / OpenRouter 或 Google 官方 API Key。';
   }
@@ -109,12 +135,13 @@ app.use(express.json({ limit: '40mb' }));
 app.get('/api/health', (req, res) => {
   const cfg = resolveProviderConfig(req);
   const resolved = resolveEffectiveModels(cfg);
+  const agyStatus = getAgyBinaryStatus();
   const hasServerKey = Boolean(
     process.env.RELAY_API_KEY?.trim() ||
       process.env.OPENROUTER_API_KEY?.trim() ||
       process.env.GEMINI_API_KEY?.trim()
   );
-  const hasKey = Boolean(cfg.apiKey);
+  const hasKey = cfg.provider === 'agy' ? agyStatus.available : Boolean(cfg.apiKey);
 
   res.json({
     ok: true,
@@ -124,6 +151,9 @@ app.get('/api/health', (req, res) => {
     visionModel: resolved.visionModel,
     hasServerKey,
     hasKey,
+    hasAgy: agyStatus.available,
+    agyVersion: agyStatus.version || null,
+    agyStats: getAgyStats(),
   });
 });
 
@@ -245,6 +275,8 @@ app.post('/api/decompose', async (req, res) => {
     return;
   }
 
+  req.setTimeout(0);
+  res.setTimeout(0);
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache, no-transform');
   res.setHeader('Connection', 'keep-alive');
@@ -433,8 +465,13 @@ if (fs.existsSync(DIST_DIR)) {
   });
 }
 
-app.listen(PORT, '0.0.0.0', () => {
+const HOST = process.env.HOST?.trim() || '127.0.0.1';
+
+const httpServer = app.listen(PORT, HOST, () => {
   console.log(
-    `[KomaRig] Listening on http://0.0.0.0:${PORT} (static: ${fs.existsSync(DIST_DIR) ? 'dist/' : 'api-only'})`
+    `[KomaRig] Listening on http://${HOST}:${PORT} (static: ${fs.existsSync(DIST_DIR) ? 'dist/' : 'api-only'})`
   );
 });
+// Disable default 5-minute Node requestTimeout so sequential agy SSE decompositions never drop mid-stream
+httpServer.requestTimeout = 0;
+httpServer.timeout = 0;

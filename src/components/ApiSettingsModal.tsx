@@ -13,6 +13,7 @@ import {
   ChevronDown,
   ChevronUp,
   Copy,
+  Terminal,
 } from 'lucide-react';
 import {
   type ApiProviderMode,
@@ -29,6 +30,8 @@ import { useI18n } from '../i18n/I18nContext';
 interface ApiSettingsModalProps {
   open: boolean;
   hasServerKey: boolean;
+  hasAgy?: boolean;
+  agyVersion?: string | null;
   onClose: () => void;
   onKeySaved: () => void;
 }
@@ -36,6 +39,8 @@ interface ApiSettingsModalProps {
 export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
   open,
   hasServerKey,
+  hasAgy = false,
+  agyVersion = null,
   onClose,
   onKeySaved,
 }) => {
@@ -144,12 +149,12 @@ export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto atelier-scroll p-4 sm:p-5 space-y-4">
-          {/* 2 Independent Provider Cards */}
+          {/* 3 Independent Provider Cards */}
           <div>
             <label className="text-xs font-semibold text-[#1A1917] block mb-2">
               {t('api.chooseChannel')}
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               <button
                 type="button"
                 onClick={() => handleProviderSwitch('relay')}
@@ -227,9 +232,52 @@ export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
                   {t('api.googleSub')}
                 </div>
               </button>
+
+              <button
+                type="button"
+                onClick={() => handleProviderSwitch('agy')}
+                className={`rounded-xl border p-3 text-left transition cursor-pointer ${
+                  activeProvider === 'agy'
+                    ? 'border-[#254EDB] bg-[#254EDB]/[0.07] shadow-xs'
+                    : 'border-[#E5E0D6] bg-white hover:border-[#CBC4B7]'
+                }`}
+              >
+                <div className="flex items-center justify-between mb-1">
+                  <Terminal
+                    className={`w-4 h-4 ${
+                      activeProvider === 'agy' ? 'text-[#254EDB]' : 'text-[#8C867D]'
+                    }`}
+                  />
+                  <div className="flex items-center gap-1">
+                    {hasAgy && (
+                      <span
+                        title={t('api.agyStatusReady', { version: agyVersion || '?' })}
+                        className="w-2 h-2 rounded-full bg-[#1F8A5B]"
+                      />
+                    )}
+                    <span
+                      className={`text-[9.5px] font-semibold px-1.5 py-0.5 rounded ${
+                        activeProvider === 'agy'
+                          ? 'bg-[#254EDB] text-white'
+                          : 'bg-[#F2EFE8] text-[#7A746C]'
+                      }`}
+                    >
+                      {t('api.agyBadge')}
+                    </span>
+                  </div>
+                </div>
+                <div className="text-[13px] font-bold text-[#1A1917]">{t('api.agyTitle')}</div>
+                <div className="text-[10.5px] text-[#6D675F] mt-0.5">
+                  {t('api.agySub')}
+                </div>
+              </button>
             </div>
             <p className="text-[11px] text-[#6D675F] mt-2 bg-white border border-[#EAE5DC] rounded-lg px-3 py-2 leading-relaxed">
-              {activeProvider === 'relay' ? t('api.relayDesc') : t('api.googleDesc')}
+              {activeProvider === 'relay'
+                ? t('api.relayDesc')
+                : activeProvider === 'google'
+                ? t('api.googleDesc')
+                : t('api.agyDesc')}
             </p>
           </div>
 
@@ -415,7 +463,7 @@ export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
                 )}
               </div>
             </div>
-          ) : (
+          ) : activeProvider === 'google' ? (
             /* Independent Form Panel: GOOGLE OFFICIAL */
             <div className="space-y-4 rounded-xl border border-[#E5E0D6] bg-white p-4">
               <div className="space-y-1.5">
@@ -500,6 +548,90 @@ export const ApiSettingsModal: React.FC<ApiSettingsModalProps> = ({
                           }))
                         }
                         placeholder="gemini-3.8-flash"
+                        className="w-full rounded-lg border border-[#DCD6C9] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-mono-num text-[#1A1917] focus:border-[#254EDB] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            /* Independent Form Panel: LOCAL AGY CLI (NO API KEY NEEDED) */
+            <div className="space-y-3.5 rounded-xl border border-[#E5E0D6] bg-white p-4">
+              <div
+                className={`rounded-xl border p-3 flex items-start gap-2.5 text-xs ${
+                  hasAgy
+                    ? 'border-[#1F8A5B]/30 bg-[#1F8A5B]/8 text-[#14532D]'
+                    : 'border-[#E85D2A]/35 bg-[#E85D2A]/10 text-[#9A3412]'
+                }`}
+              >
+                {hasAgy ? (
+                  <CheckCircle2 className="w-4 h-4 text-[#1F8A5B] shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 text-[#E85D2A] shrink-0 mt-0.5" />
+                )}
+                <div className="space-y-1">
+                  <div className="font-semibold">
+                    {hasAgy
+                      ? t('api.agyStatusReady', { version: agyVersion || '?' })
+                      : t('api.agyStatusMissing')}
+                  </div>
+                  <p className="text-[11px] opacity-85 leading-relaxed">{t('api.agyNotice')}</p>
+                </div>
+              </div>
+
+              {/* Advanced Models for AGY */}
+              <div className="pt-1 border-t border-[#F0ECE3]">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvanced((v) => !v)}
+                  className="w-full py-1 flex items-center justify-between text-xs font-semibold text-[#4C4843] hover:text-[#1A1917] transition cursor-pointer"
+                >
+                  <span className="truncate text-left">
+                    {t('api.agyModelsToggle', {
+                      vision: profiles.agy?.visionModel || 'gemini-4-carbon-low',
+                      image: profiles.agy?.imageModel || 'auto',
+                    })}
+                  </span>
+                  {showAdvanced ? (
+                    <ChevronUp className="w-4 h-4 shrink-0" />
+                  ) : (
+                    <ChevronDown className="w-4 h-4 shrink-0" />
+                  )}
+                </button>
+                {showAdvanced && (
+                  <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-[#5D5851]">
+                        {t('api.visionModelLabel')}
+                      </label>
+                      <input
+                        type="text"
+                        value={profiles.agy?.visionModel || ''}
+                        onChange={(e) =>
+                          setProfiles((p) => ({
+                            ...p,
+                            agy: { ...p.agy, visionModel: e.target.value },
+                          }))
+                        }
+                        placeholder="gemini-4-carbon-low"
+                        className="w-full rounded-lg border border-[#DCD6C9] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-mono-num text-[#1A1917] focus:border-[#254EDB] focus:bg-white focus:outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-[11px] font-medium text-[#5D5851]">
+                        {t('api.agyAgentModelLabel')}
+                      </label>
+                      <input
+                        type="text"
+                        value={profiles.agy?.imageModel || ''}
+                        onChange={(e) =>
+                          setProfiles((p) => ({
+                            ...p,
+                            agy: { ...p.agy, imageModel: e.target.value },
+                          }))
+                        }
+                        placeholder="auto"
                         className="w-full rounded-lg border border-[#DCD6C9] bg-[#FAF8F4] px-2.5 py-1.5 text-xs font-mono-num text-[#1A1917] focus:border-[#254EDB] focus:bg-white focus:outline-none"
                       />
                     </div>

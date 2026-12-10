@@ -116,6 +116,7 @@ function ensureTransparentCanvas(img: HTMLImageElement): HTMLCanvasElement {
   }
 
   const isGreenBg = bgG > bgR + 40 && bgG > bgB + 40;
+  const isMagentaBg = bgR > bgG + 40 && bgB > bgG + 40;
   for (let p = 0; p < W * H; p++) {
     if (isBg[p]) {
       d[p * 4 + 3] = 0;
@@ -126,11 +127,53 @@ function ensureTransparentCanvas(img: HTMLImageElement): HTMLCanvasElement {
       if (g > Math.max(r, b) + 18) {
         d[p * 4 + 1] = Math.round(Math.max(r, b) * 1.02);
       }
+    } else if (isMagentaBg) {
+      const r = d[p * 4];
+      const g = d[p * 4 + 1];
+      const b = d[p * 4 + 2];
+      if (Math.min(r, b) > g + 24) {
+        d[p * 4] = Math.min(r, Math.round(g + (r - g) * 0.45));
+        d[p * 4 + 2] = Math.min(b, Math.round(g + (b - g) * 0.45));
+      }
     }
   }
 
   ctx.putImageData(imgData, 0, 0);
   return c;
+}
+
+/**
+ * Fallback browser-side solid/chroma-key alpha extractor reusing localDecomposer's
+ * border flood-fill & spill suppression. Returns the original URL untouched if the
+ * image already has transparent borders.
+ */
+export async function ensureTransparentDataUrl(src: string): Promise<string> {
+  try {
+    const img = await loadImage(src);
+    const W = Math.max(16, img.naturalWidth || 512);
+    const H = Math.max(16, img.naturalHeight || 512);
+    const probe = document.createElement('canvas');
+    probe.width = Math.min(W, 64);
+    probe.height = Math.min(H, 64);
+    const pCtx = probe.getContext('2d', { willReadFrequently: true });
+    if (pCtx) {
+      pCtx.drawImage(img, 0, 0, probe.width, probe.height);
+      const pd = pCtx.getImageData(0, 0, probe.width, probe.height).data;
+      let transparentBorder = 0;
+      const samples = probe.width;
+      for (let x = 0; x < samples; x++) {
+        if (pd[x * 4 + 3] < 30) transparentBorder++;
+        if (pd[((probe.height - 1) * probe.width + x) * 4 + 3] < 30) transparentBorder++;
+      }
+      if (transparentBorder > samples * 1.3) {
+        return src;
+      }
+    }
+    const cleanCanvas = ensureTransparentCanvas(img);
+    return cleanCanvas.toDataURL('image/png');
+  } catch {
+    return src;
+  }
 }
 
 interface SilhouetteProfile {

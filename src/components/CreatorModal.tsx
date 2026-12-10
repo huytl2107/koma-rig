@@ -28,7 +28,7 @@ import {
   removeBackgroundApi,
 } from '../services/api';
 import { runRecursiveDecomposePipeline } from '../utils/recursiveDecompose';
-import { localSmartDecompose } from '../engine/localDecomposer';
+import { ensureTransparentDataUrl, localSmartDecompose } from '../engine/localDecomposer';
 import { useI18n } from '../i18n/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
 import {
@@ -260,14 +260,19 @@ export const CreatorModal: React.FC<CreatorModalProps> = ({
         aspectRatio,
         imageSize,
       });
+      const activeCfg = getActiveApiConfig();
+      const cleanImageUrl =
+        activeCfg.provider === 'agy'
+          ? await ensureTransparentDataUrl(res.imageUrl)
+          : res.imageUrl;
       const resolvedName = characterName.trim() || t('creator.defaultNb3Name');
-      setSourceImageUrl(res.imageUrl);
+      setSourceImageUrl(cleanImageUrl);
       if (!characterName) {
         setCharacterName(resolvedName);
       }
-      inspectImageMeta(res.imageUrl, (dims) => {
+      inspectImageMeta(cleanImageUrl, (dims) => {
         onDraftSaved?.({
-          imageUrl: res.imageUrl,
+          imageUrl: cleanImageUrl,
           name: resolvedName,
           width: dims.w,
           height: dims.h,
@@ -325,7 +330,10 @@ export const CreatorModal: React.FC<CreatorModalProps> = ({
           { imageUrl: sourceImageUrl, imageSize },
           controller.signal
         );
-        workingImage = bgRes.imageUrl;
+        workingImage =
+          getActiveApiConfig().provider === 'agy'
+            ? await ensureTransparentDataUrl(bgRes.imageUrl)
+            : bgRes.imageUrl;
       }
 
       // Measure actual working dimensions & aspect ratio
@@ -508,11 +516,15 @@ export const CreatorModal: React.FC<CreatorModalProps> = ({
       const partRoiBoxes = result.partRoiBoxes || {};
 
       // Composite all ROI-extracted parts back onto full canvas first
+      const isAgyProvider = activeCfg.provider === 'agy';
       const compositedParts: RigPart[] = await Promise.all(
         result.parts.map(async (part) => {
+          const cleanUrl = isAgyProvider
+            ? await ensureTransparentDataUrl(part.imageUrl)
+            : part.imageUrl;
           const roiBox = partRoiBoxes[part.id];
-          if (!roiBox) return part;
-          const fullCanvasUrl = await resolvePartImage(part, roiBox);
+          if (!roiBox) return cleanUrl === part.imageUrl ? part : { ...part, imageUrl: cleanUrl };
+          const fullCanvasUrl = await resolvePartImage({ ...part, imageUrl: cleanUrl }, roiBox);
           return { ...part, imageUrl: fullCanvasUrl };
         })
       );
@@ -563,14 +575,18 @@ export const CreatorModal: React.FC<CreatorModalProps> = ({
             controller.signal
           );
 
+          const retryCleanUrl = isAgyProvider
+            ? await ensureTransparentDataUrl(retryRes.part.imageUrl)
+            : retryRes.part.imageUrl;
+
           const retryFullUrl = useRoiForRetry
             ? await compositeRoiPartToFullCanvas(
-                retryRes.part.imageUrl,
+                retryCleanUrl,
                 retryRoi!.roiBox,
                 fullW,
                 fullH
               )
-            : retryRes.part.imageUrl;
+            : retryCleanUrl;
 
           const retryCheck = await validatePartRegistration(
             retryFullUrl,
